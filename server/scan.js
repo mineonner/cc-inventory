@@ -62,6 +62,14 @@ function add(ctx, ext) {
 
 // ---------- plugins ----------
 
+// "author" is {name} or an npm-style "Name <email>" string. The flat frontmatter parser
+// collapses a nested author map into "name: X email: y", so take the name out of that too.
+const personName = (a) => {
+  if (typeof a !== 'string') return a?.name || undefined;
+  const nested = a.match(/^name:\s*(.*?)(\s+[\w-]+:.*)?$/);
+  return (nested ? nested[1].replace(/^["']|["']$/g, '') : a).replace(/\s*[<(].*$/, '').trim() || undefined;
+};
+
 function enabledPluginMap(ctx) {
   const map = {};
   for (const s of ctx.settings) Object.assign(map, s.data.enabledPlugins || {});
@@ -73,6 +81,7 @@ function scanPlugins(ctx) {
   const entries = installed.version === 2 || installed.plugins ? installed.plugins || {} : installed;
   if (installed.version && installed.version !== 2) ctx.notes.push(`installed_plugins.json version ${installed.version} — อ่านแบบเดาโครงสร้าง อาจไม่ครบ`);
   const enabled = enabledPluginMap(ctx);
+  const known = readJson(path.join(ctx.p.configDir, 'plugins', 'known_marketplaces.json'), {}) || {};
 
   for (const [id, installs] of Object.entries(entries)) {
     const list = Array.isArray(installs) ? installs : [installs];
@@ -81,6 +90,11 @@ function scanPlugins(ctx) {
     if (!inst) continue;
     const manifest = readJson(path.join(inst.installPath || '', '.claude-plugin', 'plugin.json'), {}) || {};
     const isOn = enabled[id] === true;
+    const [short, marketName] = id.split('@');
+    const marketDir = known[marketName]?.installLocation;
+    const market = (marketDir && readJson(path.join(marketDir, '.claude-plugin', 'marketplace.json'), {})) || {};
+    // The marketplace owner is not necessarily who wrote the plugin, so keep the two apart.
+    const author = personName(manifest.author) || personName(market.plugins?.find((x) => x.name === short)?.author);
     const plugin = add(ctx, {
       id: `plugin:${id}`,
       kind: 'plugin',
@@ -89,9 +103,12 @@ function scanPlugins(ctx) {
       status: isOn ? 'active' : 'disabled',
       description: manifest.description || '',
       path: inst.installPath,
-      facts: { version: inst.version || manifest.version, author: manifest.author?.name, homepage: manifest.homepage || manifest.repository, installedAt: inst.installedAt },
+      facts: { version: inst.version || manifest.version, author, owner: personName(market.owner), homepage: manifest.homepage || manifest.repository, installedAt: inst.installedAt },
     });
+    const before = ctx.out.length;
     const components = scanPluginComponents(ctx, plugin, inst.installPath, manifest, isOn);
+    // Components without their own author inherit the plugin's.
+    for (const e of ctx.out.slice(before)) if (!e.facts.author) Object.assign(e.facts, { author, owner: plugin.facts.owner });
     plugin.facts.components = components;
   }
 
@@ -101,7 +118,7 @@ function scanPlugins(ctx) {
       id: `plugin:${id}`, kind: 'plugin', name: id, scope: 'builtin',
       status: enabled[id] ? 'active' : 'disabled',
       description: 'Plugin ที่มากับ Claude Code (builtin) — ไฟล์อยู่ในตัวโปรแกรม จึงดูส่วนประกอบไม่ได้',
-      facts: { components: {} },
+      facts: { author: 'Anthropic', components: {} },
     });
   }
 }
@@ -222,6 +239,7 @@ function addSkillLike(ctx, kind, file, text, baseName, scope, opts) {
   if (data['disable-model-invocation'] === true) ext.facts.manualOnly = true;
   if (data['user-invocable'] === false) ext.facts.autoOnly = true;
   ext.facts.bodyChars = (body || '').length;
+  ext.facts.author = personName(data.author);
   if (opts.dir) {
     try { if (fs.lstatSync(opts.dir).isSymbolicLink()) ext.facts.linkTarget = fs.realpathSync(opts.dir); } catch { /* broken link */ }
   }
@@ -244,12 +262,16 @@ function scanSynced(ctx) {
     .map((d) => ({ dir: path.join(base, d.name), mtime: safeMtime(path.join(base, d.name)) }))
     .sort((a, b) => b.mtime - a.mtime);
   if (!dirs.length) return;
+  // Users can upload their own skills to claude.ai, so only the manifest says who made one.
+  const manifest = readJson(path.join(dirs[0].dir, 'manifest.json'), {})?.skills || [];
   for (const d of listDir(dirs[0].dir)) {
     if (!d.isDirectory()) continue;
     const file = path.join(dirs[0].dir, d.name, 'SKILL.md');
     const text = readText(file);
     if (text == null) continue;
     const ext = addSkillLike(ctx, 'skill', file, text, d.name, 'synced', { prefix: 'anthropic-skills' });
+    const meta = manifest.find((s) => s.name === d.name || s.skillId === d.name);
+    if (meta?.creatorType === 'anthropic' || String(meta?.source).startsWith('anthropic')) ext.facts.author ||= 'Anthropic';
     ext.readOnlyReason = 'Sync มาจาก claude.ai ทุก session — ปิดได้ที่การตั้งค่า Skills บน claude.ai';
   }
 }
@@ -354,9 +376,22 @@ function scanMcp(ctx) {
   }
 }
 
+// Where an MCP server comes from: URL host or package name only — args and URLs can carry secrets.
+function mcpSource(type, cfg) {
+  if (type !== 'stdio') {
+    try { return new URL(cfg.url).host || undefined; } catch { return undefined; }
+  }
+  const runner = path.basename(cfg.command || '').replace(/\.(cmd|exe)$/i, '');
+  const args = (cfg.args || []).map(String);
+  // Only skip harmless switches; after any other flag the next word may be its (secret) value.
+  const pkg = args.find((a) => !['-y', '--yes', '-q', '--quiet'].includes(a));
+  if (['npx', 'bunx', 'uvx'].includes(runner) && /^@?[\w.-]+(\/[\w.-]+)?(@[\w.^~-]+)?$/.test(pkg || '') && !pkg.startsWith('-')) return pkg;
+  return /^[\w.-]+$/.test(runner) ? runner : undefined;
+}
+
 function addMcp(ctx, name, cfg = {}, o) {
   const type = cfg.type || (cfg.url ? 'http' : 'stdio');
-  const facts = { type, command: cfg.command, args: cfg.args || [], url: cfg.url, envKeys: Object.keys(cfg.env || {}), headerKeys: Object.keys(cfg.headers || {}) };
+  const facts = { type, command: cfg.command, args: cfg.args || [], url: cfg.url, envKeys: Object.keys(cfg.env || {}), headerKeys: Object.keys(cfg.headers || {}), source: mcpSource(type, cfg) };
   const ext = add(ctx, {
     id: `mcp:${o.idScope || o.scope}:${name}${o.key ? `:${o.key}` : ''}`,
     kind: 'mcp', name, scope: o.scope,
@@ -401,10 +436,10 @@ function scanStatusLine(ctx) {
 
 function scanBuiltins(ctx) {
   for (const s of BUILTINS.skills) {
-    add(ctx, { id: `skill:builtin:${s.name}`, kind: 'skill', name: s.name, scope: 'builtin', description: s.description, readOnly: true, readOnlyReason: 'มากับ Claude Code — ปิดหรือลบไม่ได้', facts: {} });
+    add(ctx, { id: `skill:builtin:${s.name}`, kind: 'skill', name: s.name, scope: 'builtin', description: s.description, readOnly: true, readOnlyReason: 'มากับ Claude Code — ปิดหรือลบไม่ได้', facts: { author: 'Anthropic' } });
   }
   for (const a of BUILTINS.agents) {
-    add(ctx, { id: `agent:builtin:${a.name}`, kind: 'agent', name: a.name, scope: 'builtin', description: a.description, readOnly: true, readOnlyReason: 'มากับ Claude Code — ปิดหรือลบไม่ได้', facts: {} });
+    add(ctx, { id: `agent:builtin:${a.name}`, kind: 'agent', name: a.name, scope: 'builtin', description: a.description, readOnly: true, readOnlyReason: 'มากับ Claude Code — ปิดหรือลบไม่ได้', facts: { author: 'Anthropic' } });
   }
 }
 

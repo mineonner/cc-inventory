@@ -37,6 +37,9 @@ function fixture() {
   w(path.join(plug, '.claude-plugin', 'plugin.json'), { name: 'demo', description: 'Demo plugin', hooks: './hooks/h.json' });
   w(path.join(plug, 'skills', 'grilling', 'SKILL.md'), skill('grilling', 'Plugin flavoured grilling of plans.'));
   w(path.join(plug, 'hooks', 'h.json'), { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'node "${CLAUDE_PLUGIN_ROOT}/start.js"' }] }] } });
+  const market = path.join(root, 'market');
+  w(path.join(cfg, 'plugins', 'known_marketplaces.json'), { mk: { installLocation: market } });
+  w(path.join(market, '.claude-plugin', 'marketplace.json'), { name: 'mk', owner: { name: 'shop-owner' }, plugins: [{ name: 'demo' }] });
   w(path.join(cfg, '.claude.json'), {
     mcpServers: { local1: { type: 'stdio', command: 'my-mcp', env: { SECRET: 'shh' } } },
     projects: { [proj]: { mcpServers: {}, disabledMcpjsonServers: [] } },
@@ -74,6 +77,42 @@ test('scan finds every category with the right status and scope', () => {
   assert.ok(find(r, 'skill:user:weather').warnings.some((x) => x.includes('Bash')));
   assert.ok(ids.includes('statusline:user'));
   assert.ok(ids.includes('skill:builtin:simplify'));
+});
+
+test('plugin author comes from the manifest, and the marketplace owner is kept separate', () => {
+  const f = fixture();
+  const facts = () => find(scan({ projectDir: f.proj, env: f.env }), 'plugin:demo@mk').facts;
+  assert.equal(facts().author, undefined);
+  assert.equal(facts().owner, 'shop-owner');
+  w(path.join(f.cfg, 'plugins', 'cache', 'mk', 'demo', '1.0.0', '.claude-plugin', 'plugin.json'), { name: 'demo', author: 'Jane Doe <jane@example.com>' });
+  assert.equal(facts().author, 'Jane Doe');
+});
+
+test('every category says who made it, without guessing or leaking secrets', () => {
+  const f = fixture();
+  w(path.join(f.cfg, 'plugins', 'cache', 'mk', 'demo', '1.0.0', '.claude-plugin', 'plugin.json'), { name: 'demo', author: { name: 'Plug Maker' }, hooks: './hooks/h.json' });
+  w(path.join(f.cfg, 'skills', 'signed', 'SKILL.md'), skill('signed', 'Signed.', 'author:\n  name: Jane Doe\n  email: jane@example.com\n'));
+  const synced = path.join(f.cfg, 'skills', 'synced', 's1');
+  w(path.join(synced, 'pdf', 'SKILL.md'), skill('pdf', 'PDF.'));
+  w(path.join(synced, 'mine', 'SKILL.md'), skill('mine', 'Uploaded by me.'));
+  w(path.join(synced, 'manifest.json'), { skills: [{ name: 'pdf', source: 'anthropic' }, { name: 'mine', source: 'user' }] });
+  w(path.join(f.cfg, 'mcp.json'), { mcpServers: {
+    web: { type: 'http', url: 'https://u:shh@api.example.com/mcp?token=shh' },
+    pkg: { command: 'npx', args: ['-y', '@scope/server@latest', '--key=shh'] },
+    flag: { command: 'npx', args: ['--token', 'shh', 'server'] },
+  } });
+  const r = scan({ projectDir: f.proj, env: f.env });
+  const by = (name) => r.extensions.find((e) => e.name === name).facts;
+  assert.equal(by('demo:grilling').author, 'Plug Maker');
+  assert.equal(r.extensions.find((e) => e.kind === 'hook' && e.scope === 'plugin').facts.author, 'Plug Maker');
+  assert.equal(by('signed').author, 'Jane Doe');
+  assert.equal(by('grilling').author, undefined);
+  assert.equal(by('simplify').author, 'Anthropic');
+  assert.equal(by('anthropic-skills:pdf').author, 'Anthropic');
+  assert.equal(by('anthropic-skills:mine').author, undefined);
+  assert.equal(by('web').source, 'api.example.com');
+  assert.equal(by('pkg').source, '@scope/server@latest');
+  assert.equal(by('flag').source, 'npx');
 });
 
 test('overlap groups same names and similar descriptions, skips disabled', () => {

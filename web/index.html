@@ -35,6 +35,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--surface-1);borde
 .row{display:flex;gap:6px;align-items:center;padding:8px 11px;border-bottom:1px solid var(--border);cursor:pointer;font-size:13px}
 .row:hover,.row.sel{background:var(--surface-1)}.row .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row.dim .n{color:var(--muted)}
+.row .n small{display:block;overflow:hidden;text-overflow:ellipsis;font-size:11.5px;color:var(--muted)}
 .detail{padding:14px 18px;max-height:72vh;overflow:auto}
 .b{font-size:11px;padding:1px 7px;border-radius:4px;white-space:nowrap;display:inline-block}
 .b.warn{background:var(--warn-bg);color:var(--warn)}.b.mut{background:var(--surface-1);color:var(--text-2)}.b.dang{background:var(--danger-bg);color:var(--danger)}
@@ -168,12 +169,14 @@ function badges(e) {
   return out.join('');
 }
 
+const maker = (f = {}) => (f.author ? ['ผู้สร้าง', f.author] : f.owner ? ['เจ้าของ marketplace', f.owner] : f.source ? ['ที่มา', f.source] : ['ผู้สร้าง', 'ไม่ระบุ']);
+
 function renderList() {
   const items = visible(tab);
   if (!selId || !items.some((e) => e.id === selId)) selId = items[0]?.id || null;
   const statusChips = ['all', 'active', 'disabled', 'ignored'].map((s) => `<span class="tab ${s === statusFilter ? 'on' : ''}" data-s="${s}" tabindex="0">${s === 'all' ? 'ทั้งหมด' : STATUS[s][1]}</span>`).join('');
   $('view').innerHTML = `<div class="filters">สถานะ: ${statusChips}</div>
-    <div class="split"><div class="list" id="list">${items.length ? items.map((e) => `<div class="row ${e.id === selId ? 'sel' : ''} ${e.status !== 'active' ? 'dim' : ''}" data-id="${esc(e.id)}" tabindex="0"><span class="n" title="${esc(e.name)}">${esc(e.name)}</span>${badges(e)}</div>`).join('') : '<div class="empty">ไม่มีรายการ</div>'}</div>
+    <div class="split"><div class="list" id="list">${items.length ? items.map((e) => `<div class="row ${e.id === selId ? 'sel' : ''} ${e.status !== 'active' ? 'dim' : ''}" data-id="${esc(e.id)}" tabindex="0"><span class="n" title="${esc(e.name)}">${esc(e.name)}<small>${esc(maker(e.facts).join(': '))}</small></span>${badges(e)}</div>`).join('') : '<div class="empty">ไม่มีรายการ</div>'}</div>
     <div class="detail" id="detail"></div></div>`;
   $('view').querySelectorAll('[data-s]').forEach((c) => (c.onclick = () => { statusFilter = c.dataset.s; renderList(); }));
   $('list').querySelectorAll('.row').forEach((r) => {
@@ -199,6 +202,8 @@ function renderDetail() {
   if (e.path) facts.push(['ไฟล์', `<code>${esc(e.path)}</code>`]);
   if (f.linkTarget) facts.push(['ลิงก์ไปที่', `<code>${esc(f.linkTarget)}</code>`]);
   if (e.pluginId) facts.push(['อยู่ใน Plugin', esc(e.pluginId.replace(/^plugin:/, ''))]);
+  const [makerLabel, makerName] = maker(f);
+  facts.push([makerLabel, esc(makerName)]);
   if (f.version) facts.push(['เวอร์ชัน', esc(f.version)]);
   if (f.tools) facts.push(['tools', esc(f.tools.join(', '))]);
   if (f.model) facts.push(['model', esc(f.model)]);

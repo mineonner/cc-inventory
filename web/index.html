@@ -180,7 +180,8 @@ function renderList() {
     <div class="detail" id="detail"></div></div>`;
   $('view').querySelectorAll('[data-s]').forEach((c) => (c.onclick = () => { statusFilter = c.dataset.s; renderList(); }));
   $('list').querySelectorAll('.row').forEach((r) => {
-    const go = () => { selId = r.dataset.id; sourceOpen = null; renderList(); };
+    // Don't rebuild the list on selection: a new .list element starts scrolled to the top.
+    const go = () => { selId = r.dataset.id; sourceOpen = null; $('list').querySelectorAll('.row').forEach((x) => x.classList.toggle('sel', x === r)); $('detail').scrollTop = 0; renderDetail(); };
     r.onclick = go; r.onkeydown = (e) => { if (e.key === 'Enter') go(); };
   });
   renderDetail();

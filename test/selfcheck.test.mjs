@@ -79,6 +79,17 @@ test('scan finds every category with the right status and scope', () => {
   assert.ok(ids.includes('skill:builtin:simplify'));
 });
 
+test('plugin skills listed in plugin.json are found, once, and only inside the plugin', () => {
+  const f = fixture();
+  const plug = path.join(f.cfg, 'plugins', 'cache', 'mk', 'demo', '1.0.0');
+  w(path.join(plug, 'skills', 'engineering', 'tdd', 'SKILL.md'), skill('tdd', 'Nested, listed one by one.'));
+  w(path.join(plug, 'extra', 'lint', 'SKILL.md'), skill('lint', 'Listed through its parent folder.'));
+  w(path.join(plug, '..', 'outside', 'SKILL.md'), skill('outside', 'Not part of the plugin.'));
+  w(path.join(plug, '.claude-plugin', 'plugin.json'), { name: 'demo', skills: ['./skills/engineering/tdd', './extra', './skills/grilling', '../outside', './missing'] });
+  const names = scan({ env: f.env }).extensions.filter((e) => e.kind === 'skill' && e.scope === 'plugin').map((e) => e.name).sort();
+  assert.deepEqual(names, ['demo:grilling', 'demo:lint', 'demo:tdd']);
+});
+
 test('plugin author comes from the manifest, and the marketplace owner is kept separate', () => {
   const f = fixture();
   const facts = () => find(scan({ projectDir: f.proj, env: f.env }), 'plugin:demo@mk').facts;

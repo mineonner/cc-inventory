@@ -129,6 +129,7 @@ function scanPluginComponents(ctx, plugin, root, manifest, isOn) {
   const before = ctx.out.length;
   const common = { scope: 'plugin', pluginId: plugin.id, status: isOn ? 'active' : 'disabled' };
   scanSkillDirs(ctx, root, 'plugin', { prefix: short, common });
+  scanManifestSkills(ctx, root, manifest.skills, { prefix: short, common });
   scanMdDir(ctx, 'agent', root, 'agents', 'plugin', { prefix: short, common });
   scanMdDir(ctx, 'command', root, 'commands', 'plugin', { prefix: short, common });
   scanMdDir(ctx, 'outputstyle', root, 'output-styles', 'plugin', { prefix: short, common });
@@ -169,6 +170,28 @@ function scanSkillDirs(ctx, root, scope, opts = {}) {
       }
       addSkillLike(ctx, 'skill', file, text, d.name, scope, { ...opts, status: set.status, dir });
     }
+  }
+}
+
+// plugin.json "skills" adds to skills/: each entry is a skill folder or a folder of them.
+function scanManifestSkills(ctx, root, entries, opts) {
+  const seen = new Set(ctx.out.filter((e) => e.pluginId === opts.common.pluginId && e.kind === 'skill').map((e) => path.resolve(e.dir)));
+  const tryAdd = (dir) => {
+    const file = path.join(dir, 'SKILL.md');
+    const text = seen.has(dir) ? null : readText(file);
+    if (text != null) {
+      seen.add(dir);
+      addSkillLike(ctx, 'skill', file, text, path.basename(dir), 'plugin', { ...opts, dir });
+    }
+    return exists(file);
+  };
+  for (const entry of [entries].flat()) {
+    if (typeof entry !== 'string') continue;
+    const dir = path.resolve(root, entry);
+    // A manifest must not make us read files outside its own plugin.
+    const rel = path.relative(root, dir);
+    if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) continue;
+    if (!tryAdd(dir)) for (const d of listDir(dir)) tryAdd(path.join(dir, d.name));
   }
 }
 

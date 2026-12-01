@@ -141,13 +141,19 @@ function scanPluginComponents(ctx, plugin, root, manifest, isOn) {
   if (hooks) addHookEntries(ctx, hooks, { ...common, source: `${short} (plugin)`, file: root, idBase: `hook:${plugin.id}` }, root);
 
   let mcp = manifest.mcpServers;
-  if (typeof mcp === 'string') mcp = readJson(path.join(root, mcp), {})?.mcpServers;
-  if (!mcp) mcp = readJson(path.join(root, '.mcp.json'), {})?.mcpServers;
+  if (typeof mcp === 'string') mcp = readPluginMcp(path.join(root, mcp));
+  if (!mcp) mcp = readPluginMcp(path.join(root, '.mcp.json'));
   for (const [name, cfg] of Object.entries(mcp || {})) addMcp(ctx, name, cfg, { ...common, idScope: plugin.id, path: root });
 
   const counts = {};
   for (const e of ctx.out.slice(before)) counts[e.kind] = (counts[e.kind] || 0) + 1;
   return counts;
+}
+
+// Plugin MCP files come wrapped in "mcpServers" or as a bare name -> config map.
+function readPluginMcp(file) {
+  const json = readJson(file, {}) || {};
+  return json.mcpServers || Object.fromEntries(Object.entries(json).filter(([, c]) => c?.command || c?.url));
 }
 
 // ---------- skills / agents / commands / output styles ----------

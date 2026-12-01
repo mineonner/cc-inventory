@@ -90,6 +90,14 @@ test('plugin skills listed in plugin.json are found, once, and only inside the p
   assert.deepEqual(names, ['demo:grilling', 'demo:lint', 'demo:tdd']);
 });
 
+test('plugin .mcp.json works with or without the mcpServers wrapper', () => {
+  const f = fixture();
+  const plug = path.join(f.cfg, 'plugins', 'cache', 'mk', 'demo', '1.0.0');
+  w(path.join(plug, '.mcp.json'), { bare: { command: 'npx', args: ['bare-mcp'] }, $schema: 'x' });
+  const names = scan({ env: f.env }).extensions.filter((e) => e.kind === 'mcp' && e.scope === 'plugin').map((e) => e.name);
+  assert.deepEqual(names, ['bare']);
+});
+
 test('plugin author comes from the manifest, and the marketplace owner is kept separate', () => {
   const f = fixture();
   const facts = () => find(scan({ projectDir: f.proj, env: f.env }), 'plugin:demo@mk').facts;

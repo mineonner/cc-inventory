@@ -48,7 +48,11 @@ async function reusable() {
     req.on('timeout', () => { req.destroy(); resolve(false); });
     req.end('{}');
   });
-  return ok ? l : null;
+  if (!ok) return null;
+  if (l.dir === HERE) return l;
+  // Left over from another install (e.g. before a plugin update). The heartbeat proved this pid is ours.
+  try { process.kill(l.pid); } catch { /* already gone */ }
+  return null;
 }
 
 function openBrowser(u) {

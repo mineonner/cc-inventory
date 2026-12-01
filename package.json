@@ -1,6 +1,6 @@
 {
   "name": "cc-inventory",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "See, explain, disable and install every Claude Code extension on this machine, and spot overlapping ones.",
   "type": "module",
   "private": true,

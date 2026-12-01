@@ -202,7 +202,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const cleanup = () => { if (readJson(lock, {})?.pid === process.pid) fs.rmSync(lock, { force: true }); };
   const app = createApp({ token, projectDir: project, idleMs: Number(arg('--idle') || 60000), onIdle: () => { cleanup(); process.exit(0); } });
   const port = await app.listen(Number(arg('--port') || 0));
-  writeJsonAtomic(lock, { port, token, pid: process.pid, project, startedAt: new Date().toISOString(), host: os.hostname() });
+  writeJsonAtomic(lock, { port, token, pid: process.pid, dir: HERE, project, startedAt: new Date().toISOString(), host: os.hostname() });
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(0); });
   process.on('exit', cleanup);
 }

@@ -4,6 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { scan } from '../server/scan.js';
 import { findOverlaps, tokenize } from '../server/overlap.js';
 import { createActions, splitCommand } from '../server/actions.js';
@@ -354,4 +357,31 @@ test('frontmatter parser handles block scalars, lists and quotes', () => {
 
 test('splitCommand keeps quoted arguments together', () => {
   assert.deepEqual(splitCommand(`npx -y "a b" 'c d' e`), ['npx', '-y', 'a b', 'c d', 'e']);
+});
+
+test('start.js reuses its own server but replaces one running from another folder', async () => {
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-inv-start-'));
+  const lock = path.join(cfg, 'cc-inventory', 'server.json');
+  const readLock = () => JSON.parse(fs.readFileSync(lock, 'utf8'));
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const start = async () => {
+    await promisify(execFile)(process.execPath, [fileURLToPath(new URL('../server/start.js', import.meta.url)), '--no-open'], { env: { ...process.env, CLAUDE_CONFIG_DIR: cfg } });
+    return readLock();
+  };
+  const pids = new Set();
+  try {
+    const first = await start();
+    pids.add(first.pid);
+    assert.equal((await start()).pid, first.pid);
+    // What a server from an older install leaves behind: no matching dir.
+    fs.writeFileSync(lock, JSON.stringify({ ...first, dir: undefined }));
+    const second = await start();
+    pids.add(second.pid);
+    assert.notEqual(second.pid, first.pid);
+    for (let i = 0; i < 20 && alive(first.pid); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.ok(!alive(first.pid), 'old server must be stopped');
+    assert.equal(readLock().pid, second.pid, 'old server must not remove the new lock');
+  } finally {
+    for (const pid of pids) if (alive(pid)) process.kill(pid);
+  }
 });
